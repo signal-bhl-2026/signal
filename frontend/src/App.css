@@ -501,3 +501,114 @@
 .state-box--error .state-text {
   color: var(--error-text);
 }
+
+/* Location autocomplete */
+.autocomplete {
+  position: relative;
+}
+
+.field-optional {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.field-helper {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.autocomplete-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.autocomplete-input {
+  padding-right: 2rem;
+}
+
+.autocomplete-input:disabled {
+  background-color: var(--bg-page);
+  color: var(--text-secondary);
+  cursor: not-allowed;
+}
+
+.autocomplete-clear {
+  position: absolute;
+  right: 0.4rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 1.125rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.autocomplete-clear:hover {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+}
+
+.autocomplete-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  max-height: 220px;
+  overflow-y: auto;
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(17, 24, 39, 0.12);
+}
+
+.autocomplete-option {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border: none;
+  border-bottom: 1px solid var(--bg-page);
+  background-color: var(--bg-surface);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.autocomplete-option:last-child {
+  border-bottom: none;
+}
+
+.autocomplete-option--active,
+.autocomplete-option:hover {
+  background-color: var(--bg-page);
+}
+
+.autocomplete-option-name {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.autocomplete-option-sub {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.autocomplete-status {
+  padding: 0.65rem 0.75rem;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.autocomplete-status--error {
+  color: var(--error-text);
+  font-weight: 600;
+}

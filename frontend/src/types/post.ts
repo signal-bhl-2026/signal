@@ -34,23 +34,25 @@ export const CATEGORY_LABELS: Record<PostCategory, string> = {
 
 export interface Post {
   id: string
+  city_id?: number
   city: string
-  district: string
+  area_id?: number | null
+  area: string | null
   category: PostCategory
   description: string
   created_at: string
 }
 
 export interface CreatePostPayload {
-  city: string
-  district: string
+  city_id: number
+  area_id: number | null
   category: PostCategory
   description: string
 }
 
 export interface PostFilters {
-  city: string
-  district: string
+  city_id: number | null
+  area_id: number | null
   category: PostCategory | ''
 }
 

@@ -49,8 +49,8 @@ export function PostFeed({
         </p>
         <p className="state-text">
           {hasActiveFilters
-            ? 'Try adjusting or clearing your city, district, or category filters.'
-            : 'Be the first to report an issue in your city or district.'}
+            ? 'Try adjusting or clearing your city, area, or category filters.'
+            : 'Be the first to report an issue in your city or neighbourhood.'}
         </p>
         {hasActiveFilters && (
           <button

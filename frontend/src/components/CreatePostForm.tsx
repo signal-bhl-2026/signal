@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import type { FormEvent } from 'react'
+import { searchAreas, searchCities } from '../api/locations'
+import type { AreaOption, CityOption } from '../types/location'
 import {
   CATEGORY_OPTIONS,
   MAX_DESCRIPTION_LENGTH,
 } from '../types/post'
 import type { CreatePostPayload, PostCategory } from '../types/post'
+import { LocationAutocomplete } from './LocationAutocomplete'
 
 interface CreatePostFormProps {
   isOnline: boolean
@@ -12,8 +15,8 @@ interface CreatePostFormProps {
 }
 
 export function CreatePostForm({ isOnline, onCreatePost }: CreatePostFormProps) {
-  const [city, setCity] = useState('')
-  const [district, setDistrict] = useState('')
+  const [selectedCity, setSelectedCity] = useState<CityOption | null>(null)
+  const [selectedArea, setSelectedArea] = useState<AreaOption | null>(null)
   const [category, setCategory] = useState<PostCategory>('heating')
   const [description, setDescription] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -22,17 +25,40 @@ export function CreatePostForm({ isOnline, onCreatePost }: CreatePostFormProps) 
 
   const remainingChars = MAX_DESCRIPTION_LENGTH - description.length
 
+  const handleCitySelect = useCallback((city: CityOption | null) => {
+    setSelectedCity(city)
+    setSelectedArea(null)
+  }, [])
+
+  const fetchCityOptions = useCallback(
+    (query: string, signal: AbortSignal) => searchCities(query, signal),
+    [],
+  )
+
+  const fetchAreaOptions = useCallback(
+    (query: string, signal: AbortSignal) => {
+      if (!selectedCity) {
+        return Promise.resolve([])
+      }
+      return searchAreas(selectedCity.id, query, signal)
+    },
+    [selectedCity],
+  )
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setErrorMessage(null)
     setSuccessMessage(null)
 
-    const trimmedCity = city.trim()
-    const trimmedDistrict = district.trim()
     const trimmedDescription = description.trim()
 
-    if (!trimmedCity || !trimmedDistrict || !trimmedDescription) {
-      setErrorMessage('Please fill in city, district, and description.')
+    if (!selectedCity) {
+      setErrorMessage('Please select a city from the suggestions.')
+      return
+    }
+
+    if (!trimmedDescription) {
+      setErrorMessage('Please enter a description.')
       return
     }
 
@@ -46,13 +72,13 @@ export function CreatePostForm({ isOnline, onCreatePost }: CreatePostFormProps) 
     setIsSubmitting(true)
     try {
       await onCreatePost({
-        city: trimmedCity,
-        district: trimmedDistrict,
+        city_id: selectedCity.id,
+        area_id: selectedArea ? selectedArea.id : null,
         category,
         description: trimmedDescription,
       })
-      setCity('')
-      setDistrict('')
+      setSelectedCity(null)
+      setSelectedArea(null)
       setCategory('heating')
       setDescription('')
       setSuccessMessage('Report published.')
@@ -78,47 +104,42 @@ export function CreatePostForm({ isOnline, onCreatePost }: CreatePostFormProps) 
           Report a Problem
         </h2>
         <p className="panel-subtitle">
-          Share a short update about an issue in your city or district.
+          Share a short update about an issue in your city or neighbourhood.
         </p>
       </div>
 
       <form className="post-form" onSubmit={handleSubmit} noValidate>
         <div className="form-row">
-          <div className="form-field">
-            <label htmlFor="post-city" className="field-label">
-              City
-            </label>
-            <input
-              id="post-city"
-              name="city"
-              type="text"
-              maxLength={100}
-              required
-              placeholder="e.g. Warsaw"
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              disabled={isSubmitting}
-              className="text-input"
-            />
-          </div>
+          <LocationAutocomplete<CityOption>
+            id="post-city"
+            label="City"
+            placeholder="Search city..."
+            required
+            disabled={isSubmitting}
+            minQueryLength={2}
+            selectedItem={selectedCity}
+            onSelect={handleCitySelect}
+            fetchOptions={fetchCityOptions}
+            formatSubtitle={(city) => city.voivodeship || undefined}
+            emptyMessage="No matching cities found."
+          />
 
-          <div className="form-field">
-            <label htmlFor="post-district" className="field-label">
-              District
-            </label>
-            <input
-              id="post-district"
-              name="district"
-              type="text"
-              maxLength={100}
-              required
-              placeholder="e.g. Mokotow"
-              value={district}
-              onChange={(e) => setDistrict(e.target.value)}
-              disabled={isSubmitting}
-              className="text-input"
-            />
-          </div>
+          <LocationAutocomplete<AreaOption>
+            key={selectedCity ? `city-${selectedCity.id}` : 'no-city'}
+            id="post-area"
+            label="Area"
+            placeholder={
+              selectedCity
+                ? 'Search neighbourhood (optional)'
+                : 'Select a city first'
+            }
+            disabled={isSubmitting || !selectedCity}
+            minQueryLength={0}
+            selectedItem={selectedArea}
+            onSelect={setSelectedArea}
+            fetchOptions={fetchAreaOptions}
+            emptyMessage="No matching neighbourhoods found for this city. You can leave this empty."
+          />
         </div>
 
         <div className="form-field">

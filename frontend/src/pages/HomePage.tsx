@@ -5,11 +5,17 @@ import { FilterBar } from '../components/FilterBar'
 import { Header } from '../components/Header'
 import { PostFeed } from '../components/PostFeed'
 import { useNetworkStatus } from '../hooks/useNetworkStatus'
-import type { CreatePostPayload, Post, PostFilters } from '../types/post'
+import type { AreaOption, CityOption } from '../types/location'
+import type {
+  CreatePostPayload,
+  Post,
+  PostCategory,
+  PostFilters,
+} from '../types/post'
 
 const EMPTY_FILTERS: PostFilters = {
-  city: '',
-  district: '',
+  city_id: null,
+  area_id: null,
   category: '',
 }
 
@@ -20,14 +26,16 @@ export function HomePage() {
   const [isLoading, setIsLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
-  const [draftFilters, setDraftFilters] = useState<PostFilters>(EMPTY_FILTERS)
+  const [filterCity, setFilterCity] = useState<CityOption | null>(null)
+  const [filterArea, setFilterArea] = useState<AreaOption | null>(null)
+  const [filterCategory, setFilterCategory] = useState<PostCategory | ''>('')
   const [appliedFilters, setAppliedFilters] =
     useState<PostFilters>(EMPTY_FILTERS)
   const [reloadToken, setReloadToken] = useState(0)
 
   const hasActiveFilters = Boolean(
-    appliedFilters.city.trim() ||
-      appliedFilters.district.trim() ||
+    appliedFilters.city_id != null ||
+      appliedFilters.area_id != null ||
       appliedFilters.category,
   )
 
@@ -58,16 +66,23 @@ export function HomePage() {
     return () => controller.abort()
   }, [appliedFilters, reloadToken])
 
+  const handleFilterCityChange = useCallback((city: CityOption | null) => {
+    setFilterCity(city)
+    setFilterArea(null)
+  }, [])
+
   const handleApplyFilters = useCallback(() => {
     setAppliedFilters({
-      city: draftFilters.city.trim(),
-      district: draftFilters.district.trim(),
-      category: draftFilters.category,
+      city_id: filterCity ? filterCity.id : null,
+      area_id: filterArea ? filterArea.id : null,
+      category: filterCategory,
     })
-  }, [draftFilters])
+  }, [filterCity, filterArea, filterCategory])
 
   const handleResetFilters = useCallback(() => {
-    setDraftFilters(EMPTY_FILTERS)
+    setFilterCity(null)
+    setFilterArea(null)
+    setFilterCategory('')
     setAppliedFilters(EMPTY_FILTERS)
   }, [])
 
@@ -117,9 +132,13 @@ export function HomePage() {
           </div>
 
           <FilterBar
-            draftFilters={draftFilters}
+            selectedCity={filterCity}
+            selectedArea={filterArea}
+            category={filterCategory}
             hasActiveFilters={hasActiveFilters}
-            onDraftChange={setDraftFilters}
+            onCityChange={handleFilterCityChange}
+            onAreaChange={setFilterArea}
+            onCategoryChange={setFilterCategory}
             onApply={handleApplyFilters}
             onReset={handleResetFilters}
           />
