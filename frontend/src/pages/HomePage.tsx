@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
-import { createPost, fetchPosts } from '../api/posts'
+import { fetchPosts } from '../api/posts'
 import { CreatePostForm } from '../components/CreatePostForm'
 import { FilterBar } from '../components/FilterBar'
 import { Header } from '../components/Header'
 import { PostFeed } from '../components/PostFeed'
 import { useNetworkStatus } from '../hooks/useNetworkStatus'
+import {
+  cacheServerPosts,
+  createLocalPost,
+  getMergedPosts,
+  getPendingCount,
+  syncPendingPosts,
+} from '../services/syncService'
 import type { AreaOption, CityOption } from '../types/location'
 import type {
   CreatePostPayload,
@@ -25,6 +32,11 @@ export function HomePage() {
   const [posts, setPosts] = useState<Post[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null)
+
+  const [pendingCount, setPendingCount] = useState(0)
+  const [isSyncing, setIsSyncing] = useState(false)
+  const [syncMessage, setSyncMessage] = useState<string | null>(null)
 
   const [filterCity, setFilterCity] = useState<CityOption | null>(null)
   const [filterArea, setFilterArea] = useState<AreaOption | null>(null)
@@ -39,22 +51,112 @@ export function HomePage() {
       appliedFilters.category,
   )
 
+  const refreshPendingCount = useCallback(async () => {
+    const count = await getPendingCount()
+    setPendingCount(count)
+  }, [])
+
+  const runSyncNow = useCallback(async () => {
+    setIsSyncing(true)
+    setSyncMessage(null)
+    try {
+      const result = await syncPendingPosts()
+      await refreshPendingCount()
+
+      if (result.error) {
+        setSyncMessage(result.error)
+      } else if (result.syncedCount > 0) {
+        setSyncMessage(`Synced ${result.syncedCount} report(s).`)
+      }
+
+      setReloadToken((n) => n + 1)
+    } finally {
+      setIsSyncing(false)
+    }
+  }, [refreshPendingCount])
+
+  // Auto-sync on startup and whenever connectivity returns
+  useEffect(() => {
+    let cancelled = false
+
+    async function startupSync() {
+      const count = await getPendingCount()
+      if (cancelled) return
+      setPendingCount(count)
+
+      if (isOnline && count > 0) {
+        setIsSyncing(true)
+        setSyncMessage(null)
+        try {
+          const result = await syncPendingPosts()
+          if (cancelled) return
+          const nextCount = await getPendingCount()
+          if (cancelled) return
+          setPendingCount(nextCount)
+          if (result.error) {
+            setSyncMessage(result.error)
+          } else if (result.syncedCount > 0) {
+            setSyncMessage(`Synced ${result.syncedCount} report(s).`)
+          }
+          setReloadToken((n) => n + 1)
+        } finally {
+          if (!cancelled) {
+            setIsSyncing(false)
+          }
+        }
+      }
+    }
+
+    void startupSync()
+    return () => {
+      cancelled = true
+    }
+  }, [isOnline])
+
+  // Load merged feed (local IndexedDB + Django API when available)
   useEffect(() => {
     const controller = new AbortController()
 
     async function load() {
       setIsLoading(true)
       setErrorMessage(null)
+      setOfflineNotice(null)
+
+      const localMerged = await getMergedPosts(appliedFilters)
+      if (!controller.signal.aborted && localMerged.length > 0) {
+        setPosts(localMerged)
+      }
+
+      if (!isOnline) {
+        if (!controller.signal.aborted) {
+          setPosts(localMerged)
+          setOfflineNotice('Offline mode: showing locally stored reports.')
+          setIsLoading(false)
+        }
+        return
+      }
+
       try {
-        const data = await fetchPosts(appliedFilters, controller.signal)
-        setPosts(data)
+        const serverPosts = await fetchPosts(appliedFilters, controller.signal)
+        await cacheServerPosts(serverPosts)
+        const merged = await getMergedPosts(appliedFilters, serverPosts)
+        if (!controller.signal.aborted) {
+          setPosts(merged)
+        }
       } catch (error) {
         if (controller.signal.aborted) return
         const message =
           error instanceof Error
             ? error.message
             : 'Unable to reach the server.'
-        setErrorMessage(message)
+        if (localMerged.length > 0) {
+          setPosts(localMerged)
+          setOfflineNotice(
+            `Backend unavailable (${message}). Showing locally stored reports.`,
+          )
+        } else {
+          setErrorMessage(message)
+        }
       } finally {
         if (!controller.signal.aborted) {
           setIsLoading(false)
@@ -64,7 +166,7 @@ export function HomePage() {
 
     void load()
     return () => controller.abort()
-  }, [appliedFilters, reloadToken])
+  }, [appliedFilters, reloadToken, isOnline])
 
   const handleFilterCityChange = useCallback((city: CityOption | null) => {
     setFilterCity(city)
@@ -90,10 +192,23 @@ export function HomePage() {
     setReloadToken((n) => n + 1)
   }, [])
 
-  const handleCreatePost = useCallback(async (payload: CreatePostPayload) => {
-    await createPost(payload)
-    setReloadToken((n) => n + 1)
-  }, [])
+  const handleCreatePost = useCallback(
+    async (payload: CreatePostPayload) => {
+      // 1. Save locally first (generates UUID, marks pending)
+      await createLocalPost(payload)
+
+      // 2. Immediately update feed and pending counter
+      const updated = await getMergedPosts(appliedFilters)
+      setPosts(updated)
+      await refreshPendingCount()
+
+      // 3. Attempt synchronization if online (never discard on failure)
+      if (isOnline) {
+        await runSyncNow()
+      }
+    },
+    [appliedFilters, isOnline, refreshPendingCount, runSyncNow],
+  )
 
   return (
     <div id="top" className="app-shell">
@@ -121,15 +236,41 @@ export function HomePage() {
                 Latest reports from residents, newest first.
               </p>
             </div>
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={handleRetry}
-              disabled={isLoading}
-            >
-              Refresh
-            </button>
+            <div className="feed-actions">
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={() => void runSyncNow()}
+                disabled={isSyncing || !isOnline}
+              >
+                {isSyncing
+                  ? 'Syncing...'
+                  : pendingCount > 0
+                    ? `Sync Now (${pendingCount})`
+                    : 'Sync Now'}
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={handleRetry}
+                disabled={isLoading}
+              >
+                Refresh
+              </button>
+            </div>
           </div>
+
+          {syncMessage && (
+            <div className="alert alert--warning" role="status">
+              {syncMessage}
+            </div>
+          )}
+
+          {offlineNotice && (
+            <div className="alert alert--warning" role="status">
+              {offlineNotice}
+            </div>
+          )}
 
           <FilterBar
             selectedCity={filterCity}

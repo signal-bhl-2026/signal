@@ -73,7 +73,9 @@ export function CreatePostForm({ isOnline, onCreatePost }: CreatePostFormProps) 
     try {
       await onCreatePost({
         city_id: selectedCity.id,
+        city: selectedCity.name,
         area_id: selectedArea ? selectedArea.id : null,
+        area: selectedArea ? selectedArea.name : null,
         category,
         description: trimmedDescription,
       })
@@ -81,7 +83,11 @@ export function CreatePostForm({ isOnline, onCreatePost }: CreatePostFormProps) 
       setSelectedArea(null)
       setCategory('heating')
       setDescription('')
-      setSuccessMessage('Report published.')
+      setSuccessMessage(
+        isOnline
+          ? 'Report saved and queued for sync.'
+          : 'Report saved locally. It will sync when you are back online.',
+      )
     } catch (error) {
       const message =
         error instanceof Error
@@ -202,8 +208,8 @@ export function CreatePostForm({ isOnline, onCreatePost }: CreatePostFormProps) 
 
         {!isOnline && (
           <div className="alert alert--warning" role="status">
-            You appear to be offline. Publishing requires a connection to the
-            server.
+            You are offline. Reports will be saved locally and synced
+            automatically once connectivity returns.
           </div>
         )}
 
