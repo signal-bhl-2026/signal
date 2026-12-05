@@ -3,6 +3,7 @@ import uuid
 
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from locations.models import Area, City
 
@@ -36,7 +37,7 @@ class Post(models.Model):
     )
     category = models.CharField(max_length=30, choices=Category.choices)
     description = models.CharField(max_length=300)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         ordering = ['-created_at']

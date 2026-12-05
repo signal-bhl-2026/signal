@@ -612,3 +612,31 @@
   color: var(--error-text);
   font-weight: 600;
 }
+
+/* Offline sync UI */
+.feed-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.sync-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid currentColor;
+}
+
+.sync-badge--pending {
+  background-color: var(--warning-bg);
+  color: var(--warning-text);
+}
+
+.sync-badge--synced {
+  background-color: var(--success-bg);
+  color: var(--success-text);
+}

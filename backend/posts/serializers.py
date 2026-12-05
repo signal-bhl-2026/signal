@@ -43,9 +43,10 @@ class PostSerializer(serializers.ModelSerializer):
             'description',
             'created_at',
         ]
-        read_only_fields = ['created_at', 'city', 'area']
+        read_only_fields = ['city', 'area']
         extra_kwargs = {
             'id': {'required': False},
+            'created_at': {'required': False},
         }
 
     def get_area(self, obj):

@@ -39,6 +39,15 @@ export function PostCard({ post }: PostCardProps) {
         <span className="post-location">
           {post.area ? `${post.city} · ${post.area}` : post.city}
         </span>
+        <span
+          className={`sync-badge ${
+            post.sync_status === 'pending'
+              ? 'sync-badge--pending'
+              : 'sync-badge--synced'
+          }`}
+        >
+          {post.sync_status === 'pending' ? 'Pending' : 'Synced'}
+        </span>
       </footer>
     </article>
   )

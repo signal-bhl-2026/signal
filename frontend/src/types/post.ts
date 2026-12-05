@@ -32,20 +32,25 @@ export const CATEGORY_LABELS: Record<PostCategory, string> = {
   other: 'Other',
 }
 
+export type SyncStatus = 'pending' | 'synced'
+
 export interface Post {
   id: string
-  city_id?: number
+  city_id: number
   city: string
-  area_id?: number | null
+  area_id: number | null
   area: string | null
   category: PostCategory
   description: string
   created_at: string
+  sync_status: SyncStatus
 }
 
 export interface CreatePostPayload {
   city_id: number
+  city: string
   area_id: number | null
+  area: string | null
   category: PostCategory
   description: string
 }
