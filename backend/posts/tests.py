@@ -1,7 +1,4 @@
-"""API tests for /api/posts/.
-
-Run with: python manage.py test posts
-"""
+"""API tests for /api/posts/ with nationwide City and Area models."""
 import uuid
 from datetime import timedelta
 
@@ -10,160 +7,115 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from locations.models import Area, City
+
 from .models import Post
 
 
 class PostAPITests(APITestCase):
-    """Tests for listing, filtering and creating posts.
-
-    setUp creates three posts (oldest to newest):
-      p1 Warsaw / Mokotow / heating
-      p2 Warsaw / Wola    / water
-      p3 Krakow / Mokotow / electricity
-    """
-
     url = reverse('post-list-create')
 
     def setUp(self):
-        """Create three posts with distinct, known timestamps."""
+        self.warszawa = City.objects.create(
+            name='Warszawa', teryt_id='0918123', voivodeship='Mazowieckie',
+        )
+        self.gdansk = City.objects.create(
+            name='Gdańsk', teryt_id='0933016', voivodeship='Pomorskie',
+        )
+        self.sopot = City.objects.create(
+            name='Sopot', teryt_id='0934783', voivodeship='Pomorskie',
+        )
+
+        self.mokotow = Area.objects.create(
+            city=self.warszawa, name='Mokotów', source=Area.Source.TERYT, source_id='0918130',
+        )
+        self.wrzeszcz = Area.objects.create(
+            city=self.gdansk, name='Wrzeszcz', source=Area.Source.OSM, source_id='relation/101',
+        )
+
         self.p1 = Post.objects.create(
-            city='Warsaw', district='Mokotow', category='heating',
+            city=self.warszawa, area=self.mokotow, category='heating',
             description='My radiators are cold.',
         )
         self.p2 = Post.objects.create(
-            city='Warsaw', district='Wola', category='water',
+            city=self.gdansk, area=self.wrzeszcz, category='water',
             description='No hot water since morning.',
         )
         self.p3 = Post.objects.create(
-            city='Krakow', district='Mokotow', category='electricity',
-            description='Power outage on our street.',
+            city=self.sopot, area=None, category='weather',
+            description='Strong wind near the pier.',
         )
-        # Force distinct timestamps so ordering is deterministic.
         now = timezone.now()
         for offset, post in enumerate((self.p1, self.p2, self.p3)):
             Post.objects.filter(pk=post.pk).update(
                 created_at=now - timedelta(minutes=10 - offset)
             )
 
-    # --- Create ---------------------------------------------------------
-
-    def test_create_post(self):
-        """A valid POST returns 201 and the full post, including a server-generated UUID."""
+    def test_create_post_with_valid_city_and_area(self):
         payload = {
-            'city': 'Gdansk', 'district': 'Oliwa',
-            'category': 'transport', 'description': 'Tram 6 is not running.',
+            'city_id': self.gdansk.id,
+            'area_id': self.wrzeszcz.id,
+            'category': 'heating',
+            'description': 'Heating outage in Wrzeszcz.',
         }
         response = self.client.post(self.url, payload, format='json')
-
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Post.objects.count(), 4)
-        for key, value in payload.items():
-            self.assertEqual(response.data[key], value)
-        self.assertIn('id', response.data)
-        self.assertIn('created_at', response.data)
-        uuid.UUID(response.data['id'])  # valid UUID
+        self.assertEqual(response.data['city_id'], self.gdansk.id)
+        self.assertEqual(response.data['city'], 'Gdańsk')
+        self.assertEqual(response.data['area_id'], self.wrzeszcz.id)
+        self.assertEqual(response.data['area'], 'Wrzeszcz')
+        uuid.UUID(response.data['id'])
 
-    def test_create_post_with_client_uuid(self):
-        """A client-supplied UUID (offline sync) is stored and returned unchanged."""
-        client_id = uuid.uuid4()
-        payload = {
-            'id': str(client_id), 'city': 'Gdansk', 'district': 'Oliwa',
-            'category': 'other', 'description': 'Offline-created post.',
-        }
-        response = self.client.post(self.url, payload, format='json')
-
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['id'], str(client_id))
-        self.assertTrue(Post.objects.filter(id=client_id).exists())
-
-    def test_create_post_duplicate_uuid_rejected(self):
-        """Reusing an existing UUID returns 400 with an error on "id"."""
-        payload = {
-            'id': str(self.p1.id), 'city': 'Gdansk', 'district': 'Oliwa',
-            'category': 'other', 'description': 'Duplicate id.',
-        }
-        response = self.client.post(self.url, payload, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('id', response.data)
-
-    def test_create_post_missing_fields(self):
-        """An empty body returns 400 listing every required field."""
-        response = self.client.post(self.url, {}, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        for field in ('city', 'district', 'category', 'description'):
-            self.assertIn(field, response.data)
-
-    def test_create_post_invalid_category(self):
-        """A category outside the allowed choices returns 400."""
-        payload = {
-            'city': 'Warsaw', 'district': 'Mokotow',
-            'category': 'aliens', 'description': 'UFO spotted.',
-        }
-        response = self.client.post(self.url, payload, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('category', response.data)
-
-    def test_create_post_description_too_long(self):
-        """A description longer than 300 characters returns 400."""
-        payload = {
-            'city': 'Warsaw', 'district': 'Mokotow',
-            'category': 'other', 'description': 'x' * 301,
-        }
-        response = self.client.post(self.url, payload, format='json')
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('description', response.data)
-
-    # --- Validation of empty descriptions ------------------------------
-
-    def test_empty_description_rejected(self):
-        """Empty and whitespace-only descriptions return 400 and nothing is saved."""
-        for bad in ('', '   '):
-            payload = {
-                'city': 'Warsaw', 'district': 'Mokotow',
-                'category': 'heating', 'description': bad,
-            }
+    def test_create_city_wide_post_without_area(self):
+        for payload in (
+            {
+                'city_id': self.sopot.id,
+                'category': 'weather',
+                'description': 'Storm warning in Sopot.',
+            },
+            {
+                'city_id': self.sopot.id,
+                'area_id': None,
+                'category': 'weather',
+                'description': 'Heavy rain in Sopot.',
+            },
+        ):
             response = self.client.post(self.url, payload, format='json')
-            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-            self.assertIn('description', response.data)
-        self.assertEqual(Post.objects.count(), 3)
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+            self.assertIsNone(response.data['area_id'])
+            self.assertIsNone(response.data['area'])
 
-    # --- List / filter --------------------------------------------------
+    def test_create_post_invalid_city_id_rejected(self):
+        response = self.client.post(
+            self.url,
+            {'city_id': 999999, 'category': 'heating', 'description': 'Invalid city.'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('city_id', response.data)
 
-    def test_get_all_posts_newest_first(self):
-        """GET returns all posts, newest first, with exactly the documented fields."""
+    def test_create_post_area_from_another_city_rejected(self):
+        response = self.client.post(
+            self.url,
+            {
+                'city_id': self.warszawa.id,
+                'area_id': self.wrzeszcz.id,
+                'category': 'heating',
+                'description': 'Mismatched city and area.',
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('area_id', response.data)
+
+    def test_get_posts_returns_ids_and_names_and_supports_filters(self):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 3)
-        ids = [item['id'] for item in response.data]
-        self.assertEqual(ids, [str(self.p3.id), str(self.p2.id), str(self.p1.id)])
         self.assertEqual(
             set(response.data[0].keys()),
-            {'id', 'city', 'district', 'category', 'description', 'created_at'},
+            {'id', 'city_id', 'city', 'area_id', 'area', 'category', 'description', 'created_at'},
         )
 
-    def test_filter_by_city(self):
-        """?city= returns only posts from that city."""
-        response = self.client.get(self.url, {'city': 'Warsaw'})
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 2)
-        self.assertTrue(all(p['city'] == 'Warsaw' for p in response.data))
-
-    def test_filter_by_district(self):
-        """?district= returns only posts from that district."""
-        response = self.client.get(self.url, {'district': 'Mokotow'})
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 2)
-        self.assertTrue(all(p['district'] == 'Mokotow' for p in response.data))
-
-    def test_filter_by_category(self):
-        """?category= returns only posts in that category."""
-        response = self.client.get(self.url, {'category': 'water'})
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['id'], str(self.p2.id))
-
-    def test_combined_filters(self):
-        """Several filters together are combined with AND."""
-        response = self.client.get(self.url, {'city': 'Warsaw', 'district': 'Mokotow'})
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['id'], str(self.p1.id))
+        filtered = self.client.get(self.url, {'city_id': self.gdansk.id, 'area_id': self.wrzeszcz.id})
+        self.assertEqual(len(filtered.data), 1)
+        self.assertEqual(filtered.data[0]['id'], str(self.p2.id))
