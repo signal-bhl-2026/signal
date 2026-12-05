@@ -1,22 +1,49 @@
+import { useCallback } from 'react'
 import type { FormEvent } from 'react'
+import { searchAreas, searchCities } from '../api/locations'
+import type { AreaOption, CityOption } from '../types/location'
 import { CATEGORY_OPTIONS } from '../types/post'
-import type { PostCategory, PostFilters } from '../types/post'
+import type { PostCategory } from '../types/post'
+import { LocationAutocomplete } from './LocationAutocomplete'
 
 interface FilterBarProps {
-  draftFilters: PostFilters
+  selectedCity: CityOption | null
+  selectedArea: AreaOption | null
+  category: PostCategory | ''
   hasActiveFilters: boolean
-  onDraftChange: (next: PostFilters) => void
+  onCityChange: (city: CityOption | null) => void
+  onAreaChange: (area: AreaOption | null) => void
+  onCategoryChange: (category: PostCategory | '') => void
   onApply: () => void
   onReset: () => void
 }
 
 export function FilterBar({
-  draftFilters,
+  selectedCity,
+  selectedArea,
+  category,
   hasActiveFilters,
-  onDraftChange,
+  onCityChange,
+  onAreaChange,
+  onCategoryChange,
   onApply,
   onReset,
 }: FilterBarProps) {
+  const fetchCityOptions = useCallback(
+    (query: string, signal: AbortSignal) => searchCities(query, signal),
+    [],
+  )
+
+  const fetchAreaOptions = useCallback(
+    (query: string, signal: AbortSignal) => {
+      if (!selectedCity) {
+        return Promise.resolve([])
+      }
+      return searchAreas(selectedCity.id, query, signal)
+    },
+    [selectedCity],
+  )
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     onApply()
@@ -29,37 +56,30 @@ export function FilterBar({
       aria-label="Filter community reports"
     >
       <div className="filter-fields">
-        <div className="form-field">
-          <label htmlFor="filter-city" className="field-label">
-            City
-          </label>
-          <input
-            id="filter-city"
-            type="text"
-            placeholder="Any city"
-            value={draftFilters.city}
-            onChange={(e) =>
-              onDraftChange({ ...draftFilters, city: e.target.value })
-            }
-            className="text-input"
-          />
-        </div>
+        <LocationAutocomplete<CityOption>
+          id="filter-city"
+          label="City"
+          placeholder="Any city"
+          minQueryLength={2}
+          selectedItem={selectedCity}
+          onSelect={onCityChange}
+          fetchOptions={fetchCityOptions}
+          formatSubtitle={(city) => city.voivodeship || undefined}
+          emptyMessage="No matching cities found."
+        />
 
-        <div className="form-field">
-          <label htmlFor="filter-district" className="field-label">
-            District
-          </label>
-          <input
-            id="filter-district"
-            type="text"
-            placeholder="Any district"
-            value={draftFilters.district}
-            onChange={(e) =>
-              onDraftChange({ ...draftFilters, district: e.target.value })
-            }
-            className="text-input"
-          />
-        </div>
+        <LocationAutocomplete<AreaOption>
+          key={selectedCity ? `filter-city-${selectedCity.id}` : 'filter-no-city'}
+          id="filter-area"
+          label="Area"
+          placeholder={selectedCity ? 'Any area' : 'Select a city first'}
+          disabled={!selectedCity}
+          minQueryLength={0}
+          selectedItem={selectedArea}
+          onSelect={onAreaChange}
+          fetchOptions={fetchAreaOptions}
+          emptyMessage="No matching neighbourhoods found for this city."
+        />
 
         <div className="form-field">
           <label htmlFor="filter-category" className="field-label">
@@ -67,12 +87,9 @@ export function FilterBar({
           </label>
           <select
             id="filter-category"
-            value={draftFilters.category}
+            value={category}
             onChange={(e) =>
-              onDraftChange({
-                ...draftFilters,
-                category: e.target.value as PostCategory | '',
-              })
+              onCategoryChange(e.target.value as PostCategory | '')
             }
             className="select-input"
           >

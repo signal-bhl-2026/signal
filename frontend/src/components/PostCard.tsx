@@ -37,7 +37,7 @@ export function PostCard({ post }: PostCardProps) {
 
       <footer className="post-meta">
         <span className="post-location">
-          {post.city} &middot; {post.district}
+          {post.area ? `${post.city} · ${post.area}` : post.city}
         </span>
       </footer>
     </article>

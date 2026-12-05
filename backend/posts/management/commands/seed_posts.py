@@ -16,6 +16,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
+from locations.models import Area, City
+from locations.utils import CITY_SEARCH_ALIASES, normalize_text
 from posts.models import Post
 
 C = Post.Category
@@ -157,15 +159,42 @@ SEED_DATA = [
 def _validate(data):
     """Fail fast if seed data doesn't fit the Post model constraints."""
     valid_categories = set(C.values)
-    max_len = {f.name: f.max_length for f in Post._meta.get_fields() if getattr(f, "max_length", None)}
+    desc_max_len = Post._meta.get_field("description").max_length
     for i, (city, district, category, description, minutes_ago) in enumerate(data):
         if category not in valid_categories:
             raise CommandError(f"Row {i}: invalid category {category!r}")
-        for field, value in (("city", city), ("district", district), ("description", description)):
-            if len(value) > max_len[field]:
-                raise CommandError(f"Row {i}: {field} exceeds {max_len[field]} chars")
+        if len(description) > desc_max_len:
+            raise CommandError(f"Row {i}: description exceeds {desc_max_len} chars")
         if minutes_ago < 0:
             raise CommandError(f"Row {i}: minutes_ago must be >= 0")
+
+
+def _resolve_location(city_name: str, area_name: str):
+    """Find or create City and Area records matching the seed names."""
+    norm_city = normalize_text(city_name)
+    norm_city = CITY_SEARCH_ALIASES.get(norm_city, norm_city)
+    city = City.objects.filter(normalized_name=norm_city).first()
+    if city is None:
+        display_name = "Warszawa" if norm_city == "warszawa" else city_name
+        city = City.objects.create(
+            name=display_name,
+            teryt_id=f"S-C-{norm_city[:16]}",
+            voivodeship="",
+        )
+
+    area = None
+    if area_name:
+        norm_area = normalize_text(area_name)
+        area = Area.objects.filter(city=city, normalized_name=norm_area).first()
+        if area is None:
+            area = Area.objects.create(
+                name=area_name,
+                city=city,
+                source=Area.Source.TERYT,
+                source_id="",
+                is_verified=True,
+            )
+    return city, area
 
 
 class Command(BaseCommand):
@@ -201,10 +230,21 @@ class Command(BaseCommand):
                 deleted, _ = Post.objects.all().delete()
                 self.stdout.write(self.style.WARNING(f"Deleted {deleted} existing posts."))
 
-            posts = [
-                Post(city=city, district=district, category=category, description=description)
-                for city, district, category, description, _ in SEED_DATA
-            ]
+            location_cache = {}
+            posts = []
+            for city_name, district_name, category, description, _ in SEED_DATA:
+                key = (city_name, district_name)
+                if key not in location_cache:
+                    location_cache[key] = _resolve_location(city_name, district_name)
+                city_obj, area_obj = location_cache[key]
+                posts.append(
+                    Post(
+                        city=city_obj,
+                        area=area_obj,
+                        category=category,
+                        description=description,
+                    )
+                )
             # auto_now_add overrides created_at on insert, so insert first...
             posts = Post.objects.bulk_create(posts)
 

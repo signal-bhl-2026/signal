@@ -39,12 +39,9 @@ export async function fetchPosts(
 ): Promise<Post[]> {
   const params = new URLSearchParams()
 
-  const city = filters.city?.trim()
-  const district = filters.district?.trim()
+  if (filters.city_id != null) params.set('city_id', String(filters.city_id))
+  if (filters.area_id != null) params.set('area_id', String(filters.area_id))
   const category = filters.category?.trim()
-
-  if (city) params.set('city', city)
-  if (district) params.set('district', district)
   if (category) params.set('category', category)
 
   const query = params.toString()
@@ -73,8 +70,8 @@ export async function createPost(payload: CreatePostPayload): Promise<Post> {
       Accept: 'application/json',
     },
     body: JSON.stringify({
-      city: payload.city.trim(),
-      district: payload.district.trim(),
+      city_id: payload.city_id,
+      area_id: payload.area_id,
       category: payload.category,
       description: payload.description.trim(),
     }),
