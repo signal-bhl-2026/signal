@@ -36,9 +36,15 @@ def get_embedding_model():
     return _embedding_model
 
 
+def _area_label(post) -> str:
+    """Return the display name of a post's area, or 'City-wide' if none."""
+    return post.area.name if getattr(post, "area_id", None) else "City-wide"
+
+
 def _group_key(post):
-    """Posts are only ever clustered with posts from the same district + category."""
-    return (post.district.strip().casefold(), post.category)
+    """Posts are only ever clustered with posts from the same area + category."""
+    area_key = post.area.normalized_name if getattr(post, "area_id", None) else ""
+    return (area_key, post.category)
 
 
 def _communities_in_group(posts, threshold, min_community_size):
@@ -110,7 +116,7 @@ def cluster_posts(posts, threshold: float = 0.6, min_community_size: int = 2):
         clusters.append({
             "cluster_id": cluster_id,
             "report_count": len(members),
-            "district": Counter(p.district for p in members).most_common(1)[0][0],
+            "district": Counter(_area_label(p) for p in members).most_common(1)[0][0],
             "category": Counter(p.category for p in members).most_common(1)[0][0],
             "first_at": min(p.created_at for p in members).isoformat(),
             "latest_at": max(p.created_at for p in members).isoformat(),
@@ -142,7 +148,7 @@ def build_digest(city: str, district: str | None, clusters: list, isolated: list
             lines.append("")
         lines.append("ISOLATED SINGLE REPORTS (uncorroborated):")
         for p in isolated[:MAX_ISOLATED_IN_PROMPT]:
-            lines.append(f'- [{p.district} | {p.category}]: "{p.description}"')
+            lines.append(f'- [{_area_label(p)} | {p.category}]: "{p.description}"')
         hidden = len(isolated) - MAX_ISOLATED_IN_PROMPT
         if hidden > 0:
             lines.append(f"- ...and {hidden} more isolated report(s) not shown.")

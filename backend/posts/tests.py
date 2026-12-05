@@ -120,6 +120,31 @@ class PostAPITests(APITestCase):
         self.assertEqual(len(filtered.data), 1)
         self.assertEqual(filtered.data[0]['id'], str(self.p2.id))
 
+    def test_get_posts_supports_hours_filter(self):
+        now = timezone.now()
+        old_post = Post.objects.create(
+            city=self.warszawa,
+            area=self.mokotow,
+            category='heating',
+            description='Old report from 3 days ago.',
+        )
+        Post.objects.filter(pk=old_post.pk).update(created_at=now - timedelta(hours=72))
+
+        res_24h = self.client.get(self.url, {'hours': 24})
+        self.assertEqual(res_24h.status_code, status.HTTP_200_OK)
+        ids_24h = {item['id'] for item in res_24h.data}
+        self.assertIn(str(self.p1.id), ids_24h)
+        self.assertNotIn(str(old_post.id), ids_24h)
+
+        res_168h = self.client.get(self.url, {'hours': 168})
+        self.assertEqual(res_168h.status_code, status.HTTP_200_OK)
+        ids_168h = {item['id'] for item in res_168h.data}
+        self.assertIn(str(old_post.id), ids_168h)
+
+        res_invalid = self.client.get(self.url, {'hours': 'abc'})
+        self.assertEqual(res_invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('hours', res_invalid.data)
+
 
 class PostSyncAPITests(APITestCase):
     """Tests for POST /api/posts/sync/."""
@@ -370,3 +395,162 @@ class PostSyncAPITests(APITestCase):
         response = self.client.post(self.sync_url, {}, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('posts', response.data)
+
+    def test_sync_exceeding_max_batch_size_returns_400(self):
+        oversized = [{'id': str(uuid.uuid4())} for _ in range(101)]
+        response = self.client.post(self.sync_url, {'posts': oversized}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('posts', response.data)
+
+
+class AIReportAPITests(APITestCase):
+    """Tests for GET /api/ai-report/ using City and Area ForeignKeys."""
+
+    url = reverse('ai-report')
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.warszawa = City.objects.create(
+            name='Warszawa', teryt_id='0918123', voivodeship='Mazowieckie',
+        )
+        self.gdansk = City.objects.create(
+            name='Gdańsk', teryt_id='0933016', voivodeship='Pomorskie',
+        )
+        self.sopot = City.objects.create(
+            name='Sopot', teryt_id='0934783', voivodeship='Pomorskie',
+        )
+        self.mokotow = Area.objects.create(
+            city=self.warszawa, name='Mokotów', source=Area.Source.TERYT, source_id='0918130',
+        )
+        self.wola = Area.objects.create(
+            city=self.warszawa, name='Wola', source=Area.Source.TERYT, source_id='0918131',
+        )
+        self.wrzeszcz = Area.objects.create(
+            city=self.gdansk, name='Wrzeszcz', source=Area.Source.OSM, source_id='relation/101',
+        )
+
+        self.p_heat_1 = Post.objects.create(
+            city=self.warszawa, area=self.mokotow, category='heating',
+            description='Radiators are completely cold in Mokotów.',
+        )
+        self.p_heat_2 = Post.objects.create(
+            city=self.warszawa, area=self.mokotow, category='heating',
+            description='No heating in our apartment block in Mokotów.',
+        )
+        self.p_elec = Post.objects.create(
+            city=self.warszawa, area=self.wola, category='electricity',
+            description='Power outage on Wolska street.',
+        )
+        self.p_weather = Post.objects.create(
+            city=self.warszawa, area=None, category='weather',
+            description='Strong wind across the city.',
+        )
+        self.p_old = Post.objects.create(
+            city=self.warszawa, area=self.mokotow, category='heating',
+            description='Old heating issue from 48 hours ago.',
+        )
+        Post.objects.filter(pk=self.p_old.pk).update(
+            created_at=timezone.now() - timedelta(hours=48)
+        )
+
+    def _get_ai_report(self, params):
+        from unittest.mock import patch
+
+        with patch(
+            'posts.services.ai_report._communities_in_group',
+            side_effect=lambda grp, *a, **kw: [list(range(len(grp)))] if len(grp) >= 2 else [],
+        ), patch.dict('os.environ', {'GROQ_API_KEY': ''}, clear=False):
+            return self.client.get(self.url, params)
+
+    def test_ai_report_filters_by_city_id(self):
+        response = self._get_ai_report({'city_id': self.warszawa.id})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['city_id'], self.warszawa.id)
+        self.assertEqual(response.data['city'], 'Warszawa')
+        self.assertIsNone(response.data['area_id'])
+        self.assertIsNone(response.data['area'])
+        self.assertEqual(response.data['total_reports'], 4)
+        self.assertEqual(response.data['clusters_count'], 1)
+        self.assertEqual(response.data['isolated_count'], 2)
+        self.assertEqual(response.data['clusters'][0]['district'], 'Mokotów')
+        self.assertEqual(response.data['summary_source'], 'fallback_no_key')
+
+    def test_ai_report_filters_by_area_id(self):
+        response = self._get_ai_report({
+            'city_id': self.warszawa.id,
+            'area_id': self.mokotow.id,
+        })
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['area_id'], self.mokotow.id)
+        self.assertEqual(response.data['area'], 'Mokotów')
+        self.assertEqual(response.data['total_reports'], 2)
+        self.assertEqual(response.data['clusters_count'], 1)
+        self.assertEqual(response.data['isolated_count'], 0)
+
+    def test_ai_report_filters_by_category(self):
+        response = self._get_ai_report({
+            'city_id': self.warszawa.id,
+            'category': 'electricity',
+        })
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['category'], 'electricity')
+        self.assertEqual(response.data['total_reports'], 1)
+        self.assertEqual(response.data['clusters_count'], 0)
+        self.assertEqual(response.data['isolated_count'], 1)
+
+    def test_ai_report_filters_by_hours(self):
+        res_24 = self._get_ai_report({'city_id': self.warszawa.id, 'hours': 24})
+        self.assertEqual(res_24.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_24.data['total_reports'], 4)
+
+        res_72 = self._get_ai_report({'city_id': self.warszawa.id, 'hours': 72})
+        self.assertEqual(res_72.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_72.data['total_reports'], 5)
+
+    def test_ai_report_missing_city_returns_400(self):
+        response = self._get_ai_report({})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('city_id', response.data)
+
+    def test_ai_report_unknown_city_returns_400(self):
+        res_id = self._get_ai_report({'city_id': 999999})
+        self.assertEqual(res_id.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('city_id', res_id.data)
+
+        res_name = self._get_ai_report({'city': 'Atlantis'})
+        self.assertEqual(res_name.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('city', res_name.data)
+
+    def test_ai_report_invalid_city_area_combination_returns_400(self):
+        response = self._get_ai_report({
+            'city_id': self.warszawa.id,
+            'area_id': self.wrzeszcz.id,
+        })
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('area_id', response.data)
+
+    def test_ai_report_empty_result_set(self):
+        response = self._get_ai_report({'city_id': self.sopot.id})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['total_reports'], 0)
+        self.assertEqual(response.data['clusters_count'], 0)
+        self.assertEqual(response.data['isolated_count'], 0)
+        self.assertEqual(response.data['summary_source'], 'none')
+
+    def test_ai_report_backward_compatible_name_params(self):
+        response = self._get_ai_report({'city': 'Warsaw', 'area': 'Mokotów'})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['city_id'], self.warszawa.id)
+        self.assertEqual(response.data['area_id'], self.mokotow.id)
+        self.assertEqual(response.data['total_reports'], 2)
+
+    def test_ai_report_invalid_category_and_hours_return_400(self):
+        res_cat = self._get_ai_report({'city_id': self.warszawa.id, 'category': 'aliens'})
+        self.assertEqual(res_cat.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('category', res_cat.data)
+
+        res_hrs = self._get_ai_report({'city_id': self.warszawa.id, 'hours': 999})
+        self.assertEqual(res_hrs.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('hours', res_hrs.data)

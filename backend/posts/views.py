@@ -5,17 +5,48 @@ import uuid
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import generics, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
+from locations.models import Area, City
 from locations.utils import CITY_SEARCH_ALIASES, normalize_text
 
 from .models import Post
 from .serializers import PostSerializer
-from .services.ai_report import cluster_posts, generate_ai_summary
+from .services.ai_report import MAX_QUESTION_LEN, cluster_posts, generate_ai_summary
 
 DEFAULT_REPORT_HOURS = 24
 MAX_REPORT_HOURS = 24 * 7
+MAX_SYNC_BATCH_SIZE = 100
+VALID_CATEGORIES = set(Post.Category.values)
+
+
+class AIReportRateThrottle(AnonRateThrottle):
+    """Limit unauthenticated AI report requests to protect Groq API quota."""
+
+    scope = 'ai_report'
+
+    def get_rate(self):
+        return '30/minute'
+
+
+def _parse_hours(raw_value, *, required_default=None):
+    """Parse and validate an `hours` query parameter (integer in 1..MAX_REPORT_HOURS)."""
+    if raw_value is None or str(raw_value).strip() == '':
+        return required_default
+    try:
+        hours = int(str(raw_value).strip())
+    except (TypeError, ValueError):
+        raise ValidationError(
+            {'hours': f'Must be an integer between 1 and {MAX_REPORT_HOURS}.'}
+        )
+    if hours < 1 or hours > MAX_REPORT_HOURS:
+        raise ValidationError(
+            {'hours': f'Must be an integer between 1 and {MAX_REPORT_HOURS}.'}
+        )
+    return hours
 
 
 def _format_serializer_errors(errors) -> str:
@@ -80,6 +111,11 @@ class PostListCreateView(generics.ListCreateAPIView):
         if category:
             queryset = queryset.filter(category=category.lower())
 
+        hours = _parse_hours(params.get('hours'), required_default=None)
+        if hours is not None:
+            cutoff = timezone.now() - timedelta(hours=hours)
+            queryset = queryset.filter(created_at__gte=cutoff)
+
         return queryset
 
 
@@ -99,6 +135,23 @@ class PostSyncView(APIView):
                 {'posts': 'This field is required and must be a list.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if len(posts_data) > MAX_SYNC_BATCH_SIZE:
+            return Response(
+                {'posts': f'Batch size cannot exceed {MAX_SYNC_BATCH_SIZE} posts.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        candidate_uuids = []
+        for item in posts_data:
+            if isinstance(item, dict) and item.get('id'):
+                try:
+                    candidate_uuids.append(uuid.UUID(str(item['id'])))
+                except (ValueError, TypeError, AttributeError):
+                    pass
+
+        existing_ids = set(
+            Post.objects.filter(id__in=candidate_uuids).values_list('id', flat=True)
+        ) if candidate_uuids else set()
 
         synced = []
         failed = []
@@ -121,7 +174,7 @@ class PostSyncView(APIView):
 
             post_id_str = str(post_uuid)
 
-            if Post.objects.filter(id=post_uuid).exists():
+            if post_uuid in existing_ids:
                 synced.append(post_id_str)
                 continue
 
@@ -138,6 +191,7 @@ class PostSyncView(APIView):
             try:
                 with transaction.atomic():
                     serializer.save()
+                existing_ids.add(post_uuid)
                 synced.append(post_id_str)
             except IntegrityError:
                 # Concurrent sync of the same UUID: treat as already synced.
@@ -151,43 +205,127 @@ class PostSyncView(APIView):
 
 class AIReportView(APIView):
     """
-    GET /api/ai-report/?city=Warsaw&district=Mokotów&hours=24&question=Are+there+outages?
+    GET /api/ai-report/?city_id=123&area_id=456&category=heating&hours=24&question=...
 
-    city      optional, defaults to "Warsaw" (case- and accent-insensitive)
-    district  optional (also accepts `area`)
-    hours     optional, look-back window, 1..168, default 24
-    question  optional free-text question for the AI
+    Preferred parameters:
+      city_id   required (unless backward-compatible `city` name is provided)
+      area_id   optional; must belong to the selected city
+      category  optional; one of Post.Category values (omit for all categories)
+      hours     optional; integer 1..168, default 24
+      question  optional; free-text question for the AI (max 500 chars)
+
+    Backward-compatible parameters:
+      city      optional city name (case- and accent-insensitive) when `city_id` is omitted
+      area / district  optional area name within the selected city when `area_id` is omitted
     """
+
+    throttle_classes = [AIReportRateThrottle]
+
+    def _resolve_city(self, params) -> City:
+        raw_city_id = params.get('city_id', '').strip()
+        raw_city = params.get('city', '').strip()
+
+        if raw_city_id:
+            try:
+                city_id = int(raw_city_id)
+            except ValueError:
+                raise ValidationError({'city_id': 'Must be a valid integer.'})
+            city_obj = City.objects.filter(id=city_id).first()
+            if city_obj is None:
+                raise ValidationError({'city_id': 'City not found.'})
+            return city_obj
+
+        if raw_city:
+            norm_city = normalize_text(raw_city)
+            norm_city = CITY_SEARCH_ALIASES.get(norm_city, norm_city)
+            city_obj = City.objects.filter(normalized_name=norm_city).first()
+            if city_obj is None:
+                raise ValidationError({'city': 'City not found.'})
+            return city_obj
+
+        raise ValidationError({'city_id': 'Either city_id or city is required.'})
+
+    def _resolve_area(self, params, city_obj: City) -> Area | None:
+        raw_area_id = params.get('area_id', '').strip()
+        raw_area = (params.get('area') or params.get('district') or '').strip()
+
+        if raw_area_id:
+            try:
+                area_id = int(raw_area_id)
+            except ValueError:
+                raise ValidationError({'area_id': 'Must be a valid integer.'})
+            area_obj = Area.objects.filter(id=area_id).first()
+            if area_obj is None:
+                raise ValidationError({'area_id': 'Area not found.'})
+            if area_obj.city_id != city_obj.id:
+                raise ValidationError(
+                    {'area_id': 'Selected area does not belong to the selected city.'}
+                )
+            return area_obj
+
+        if raw_area:
+            norm_area = normalize_text(raw_area)
+            area_obj = Area.objects.filter(
+                city=city_obj, normalized_name=norm_area
+            ).first()
+            if area_obj is None:
+                raise ValidationError(
+                    {'area': 'Area not found in the selected city.'}
+                )
+            return area_obj
+
+        return None
 
     def get(self, request):
         params = request.query_params
-        city = params.get('city', '').strip() or 'Warsaw'
-        district = (params.get('area') or params.get('district') or '').strip() or None
-        question = params.get('question', '').strip() or None
+        city_obj = self._resolve_city(params)
+        area_obj = self._resolve_area(params, city_obj)
 
-        try:
-            hours = int(params.get('hours', DEFAULT_REPORT_HOURS))
-        except (TypeError, ValueError):
-            hours = DEFAULT_REPORT_HOURS
-        hours = max(1, min(hours, MAX_REPORT_HOURS))
+        raw_category = params.get('category', '').strip().lower()
+        category = raw_category or None
+        if category is not None and category not in VALID_CATEGORIES:
+            raise ValidationError(
+                {
+                    'category': (
+                        f"Invalid category. Must be one of: "
+                        f"{', '.join(sorted(VALID_CATEGORIES))}."
+                    )
+                }
+            )
+
+        hours = _parse_hours(params.get('hours'), required_default=DEFAULT_REPORT_HOURS)
+
+        raw_question = params.get('question', '').strip()
+        if len(raw_question) > MAX_QUESTION_LEN:
+            raise ValidationError(
+                {'question': f'Question cannot exceed {MAX_QUESTION_LEN} characters.'}
+            )
+        question = raw_question or None
 
         cutoff = timezone.now() - timedelta(hours=hours)
-        norm_city = normalize_text(city)
-        norm_city = CITY_SEARCH_ALIASES.get(norm_city, norm_city)
-
         queryset = Post.objects.select_related('city', 'area').filter(
-            city__normalized_name=norm_city, created_at__gte=cutoff
-        ).order_by('-created_at')
-        if district:
-            queryset = queryset.filter(area__normalized_name=normalize_text(district))
+            city=city_obj,
+            created_at__gte=cutoff,
+        )
+        if area_obj is not None:
+            queryset = queryset.filter(area=area_obj)
+        if category is not None:
+            queryset = queryset.filter(category=category)
 
-        posts = list(queryset)
+        posts = list(queryset.order_by('-created_at'))
+        area_name = area_obj.name if area_obj is not None else None
         clusters, isolated = cluster_posts(posts)
-        summary, source = generate_ai_summary(city, district, clusters, isolated, question)
+        summary, source = generate_ai_summary(
+            city_obj.name, area_name, clusters, isolated, question
+        )
 
         return Response({
-            'city': city,
-            'district': district,
+            'city_id': city_obj.id,
+            'city': city_obj.name,
+            'area_id': area_obj.id if area_obj is not None else None,
+            'area': area_name,
+            'district': area_name,
+            'category': category,
             'hours': hours,
             'question': question,
             'total_reports': len(posts),

@@ -37,10 +37,13 @@ class Post(models.Model):
     )
     category = models.CharField(max_length=30, choices=Category.choices)
     description = models.CharField(max_length=300)
-    created_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['city', '-created_at']),
+        ]
 
     def clean(self):
         super().clean()
