@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { fetchAIReport, getLatestCachedAIReport } from '../api/aiReport'
 import {
   AI_REPORT_TIME_RANGES,
@@ -48,6 +48,75 @@ function getSourceMeta(source: AISummarySource): {
     return { label: 'Deterministic Fallback (AI Unavailable)', isFallback: true }
   }
   return { label: 'No Summary Needed', isFallback: false }
+}
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const nodes: ReactNode[] = []
+  const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*)/g
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index))
+    }
+    const token = match[0]
+    if (token.startsWith('**') && token.endsWith('**')) {
+      nodes.push(<strong key={match.index}>{token.slice(2, -2)}</strong>)
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      nodes.push(<em key={match.index}>{token.slice(1, -1)}</em>)
+    }
+    lastIndex = pattern.lastIndex
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex))
+  }
+  return nodes
+}
+
+function renderFormattedSummary(summary: string): ReactNode {
+  const lines = summary
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+
+  const bulletRe = /^(?:[-*•]|\d+[.)])\s+(.*)$/
+  const blocks: Array<{ type: 'list'; items: string[] } | { type: 'p'; text: string }> = []
+
+  for (const line of lines) {
+    const bulletMatch = line.match(bulletRe)
+    if (bulletMatch) {
+      const prev = blocks[blocks.length - 1]
+      if (prev && prev.type === 'list') {
+        prev.items.push(bulletMatch[1])
+      } else {
+        blocks.push({ type: 'list', items: [bulletMatch[1]] })
+      }
+    } else {
+      blocks.push({ type: 'p', text: line })
+    }
+  }
+
+  return (
+    <div className="ai-summary-content">
+      {blocks.map((block, idx) =>
+        block.type === 'list' ? (
+          <ul key={idx} className="ai-summary-list">
+            {block.items.map((item, itemIdx) => (
+              <li key={itemIdx} className="ai-summary-item">
+                {renderInlineMarkdown(item)}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p key={idx} className="ai-summary-paragraph">
+            {renderInlineMarkdown(block.text)}
+          </p>
+        ),
+      )}
+    </div>
+  )
 }
 
 export function AIReportPanel({
@@ -333,7 +402,9 @@ export function AIReportPanel({
               </div>
             )}
 
-            <p className="ai-summary-text">{report.summary}</p>
+            <div className="ai-summary-box">
+              {renderFormattedSummary(report.summary)}
+            </div>
 
             <dl className="ai-meta-grid">
               <div className="ai-meta-item">
