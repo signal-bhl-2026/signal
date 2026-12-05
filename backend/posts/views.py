@@ -1,7 +1,9 @@
 """API views for posts."""
+from datetime import timedelta
 import uuid
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import generics, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -10,6 +12,10 @@ from locations.utils import CITY_SEARCH_ALIASES, normalize_text
 
 from .models import Post
 from .serializers import PostSerializer
+from .services.ai_report import cluster_posts, generate_ai_summary
+
+DEFAULT_REPORT_HOURS = 24
+MAX_REPORT_HOURS = 24 * 7
 
 
 def _format_serializer_errors(errors) -> str:
@@ -141,3 +147,54 @@ class PostSyncView(APIView):
                     failed.append({'id': post_id_str, 'error': 'Database integrity error.'})
 
         return Response({'synced': synced, 'failed': failed}, status=status.HTTP_200_OK)
+
+
+class AIReportView(APIView):
+    """
+    GET /api/ai-report/?city=Warsaw&district=Mokotów&hours=24&question=Are+there+outages?
+
+    city      optional, defaults to "Warsaw" (case- and accent-insensitive)
+    district  optional (also accepts `area`)
+    hours     optional, look-back window, 1..168, default 24
+    question  optional free-text question for the AI
+    """
+
+    def get(self, request):
+        params = request.query_params
+        city = params.get('city', '').strip() or 'Warsaw'
+        district = (params.get('area') or params.get('district') or '').strip() or None
+        question = params.get('question', '').strip() or None
+
+        try:
+            hours = int(params.get('hours', DEFAULT_REPORT_HOURS))
+        except (TypeError, ValueError):
+            hours = DEFAULT_REPORT_HOURS
+        hours = max(1, min(hours, MAX_REPORT_HOURS))
+
+        cutoff = timezone.now() - timedelta(hours=hours)
+        norm_city = normalize_text(city)
+        norm_city = CITY_SEARCH_ALIASES.get(norm_city, norm_city)
+
+        queryset = Post.objects.select_related('city', 'area').filter(
+            city__normalized_name=norm_city, created_at__gte=cutoff
+        ).order_by('-created_at')
+        if district:
+            queryset = queryset.filter(area__normalized_name=normalize_text(district))
+
+        posts = list(queryset)
+        clusters, isolated = cluster_posts(posts)
+        summary, source = generate_ai_summary(city, district, clusters, isolated, question)
+
+        return Response({
+            'city': city,
+            'district': district,
+            'hours': hours,
+            'question': question,
+            'total_reports': len(posts),
+            'clusters_count': len(clusters),
+            'isolated_count': len(isolated),
+            'summary_source': source,
+            'summary': summary,
+            'clusters': clusters,
+            'isolated': PostSerializer(isolated, many=True).data,
+        })
