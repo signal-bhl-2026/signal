@@ -20,6 +20,9 @@ export function Header({ isOnline }: HeaderProps) {
           <a href="#create-post" className="nav-link">
             Report Issue
           </a>
+          <a href="#ai-overview" className="nav-link">
+            AI Overview
+          </a>
           <a href="#community-feed" className="nav-link">
             Community Feed
           </a>

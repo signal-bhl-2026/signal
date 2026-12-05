@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 import type { FormEvent } from 'react'
 import { searchAreas, searchCities } from '../api/locations'
 import type { AreaOption, CityOption } from '../types/location'
-import { CATEGORY_OPTIONS } from '../types/post'
+import { CATEGORY_OPTIONS, FEED_TIME_RANGE_OPTIONS } from '../types/post'
 import type { PostCategory } from '../types/post'
 import { LocationAutocomplete } from './LocationAutocomplete'
 
@@ -10,10 +10,12 @@ interface FilterBarProps {
   selectedCity: CityOption | null
   selectedArea: AreaOption | null
   category: PostCategory | ''
+  hours: number | null
   hasActiveFilters: boolean
   onCityChange: (city: CityOption | null) => void
   onAreaChange: (area: AreaOption | null) => void
   onCategoryChange: (category: PostCategory | '') => void
+  onHoursChange: (hours: number | null) => void
   onApply: () => void
   onReset: () => void
 }
@@ -22,10 +24,12 @@ export function FilterBar({
   selectedCity,
   selectedArea,
   category,
+  hours,
   hasActiveFilters,
   onCityChange,
   onAreaChange,
   onCategoryChange,
+  onHoursChange,
   onApply,
   onReset,
 }: FilterBarProps) {
@@ -96,6 +100,26 @@ export function FilterBar({
             <option value="">All categories</option>
             {CATEGORY_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="form-field">
+          <label htmlFor="filter-hours" className="field-label">
+            Time Range
+          </label>
+          <select
+            id="filter-hours"
+            value={hours ?? ''}
+            onChange={(e) =>
+              onHoursChange(e.target.value ? Number(e.target.value) : null)
+            }
+            className="select-input"
+          >
+            {FEED_TIME_RANGE_OPTIONS.map((option) => (
+              <option key={String(option.value)} value={option.value}>
                 {option.label}
               </option>
             ))}

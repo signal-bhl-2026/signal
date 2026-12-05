@@ -59,6 +59,18 @@ export interface PostFilters {
   city_id: number | null
   area_id: number | null
   category: PostCategory | ''
+  hours: number | null
 }
+
+export const FEED_TIME_RANGE_OPTIONS: Array<{
+  value: number | ''
+  label: string
+}> = [
+  { value: '', label: 'All time' },
+  { value: 6, label: 'Last 6 hours' },
+  { value: 12, label: 'Last 12 hours' },
+  { value: 24, label: 'Last 24 hours' },
+  { value: 168, label: 'Last 7 days' },
+]
 
 export const MAX_DESCRIPTION_LENGTH = 300

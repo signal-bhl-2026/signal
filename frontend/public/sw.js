@@ -1,5 +1,5 @@
-const CACHE_NAME = 'signal-app-shell-v1'
-const APP_SHELL_URLS = ['/', '/index.html']
+const CACHE_NAME = 'signal-app-shell-v2'
+const APP_SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest', '/favicon.svg']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -51,7 +51,7 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // Static assets (JS bundles, CSS, images): cache-first, populate on miss
+  // Static assets (JS bundles, CSS, icons, manifest): cache-first, populate on miss
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) {

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { fetchPosts } from '../api/posts'
+import { AIReportPanel } from '../components/AIReportPanel'
 import { CreatePostForm } from '../components/CreatePostForm'
 import { FilterBar } from '../components/FilterBar'
 import { Header } from '../components/Header'
@@ -24,10 +25,22 @@ const EMPTY_FILTERS: PostFilters = {
   city_id: null,
   area_id: null,
   category: '',
+  hours: null,
 }
 
 export function HomePage() {
   const isOnline = useNetworkStatus()
+
+  // Avoid the browser restoring a stale feed position after a full reload.
+  useLayoutEffect(() => {
+    const previousRestoration = window.history.scrollRestoration
+    window.history.scrollRestoration = 'manual'
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+
+    return () => {
+      window.history.scrollRestoration = previousRestoration
+    }
+  }, [])
 
   const [posts, setPosts] = useState<Post[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -41,6 +54,7 @@ export function HomePage() {
   const [filterCity, setFilterCity] = useState<CityOption | null>(null)
   const [filterArea, setFilterArea] = useState<AreaOption | null>(null)
   const [filterCategory, setFilterCategory] = useState<PostCategory | ''>('')
+  const [filterHours, setFilterHours] = useState<number | null>(null)
   const [appliedFilters, setAppliedFilters] =
     useState<PostFilters>(EMPTY_FILTERS)
   const [reloadToken, setReloadToken] = useState(0)
@@ -48,7 +62,8 @@ export function HomePage() {
   const hasActiveFilters = Boolean(
     appliedFilters.city_id != null ||
       appliedFilters.area_id != null ||
-      appliedFilters.category,
+      appliedFilters.category ||
+      appliedFilters.hours != null,
   )
 
   const refreshPendingCount = useCallback(async () => {
@@ -178,13 +193,15 @@ export function HomePage() {
       city_id: filterCity ? filterCity.id : null,
       area_id: filterArea ? filterArea.id : null,
       category: filterCategory,
+      hours: filterHours,
     })
-  }, [filterCity, filterArea, filterCategory])
+  }, [filterCity, filterArea, filterCategory, filterHours])
 
   const handleResetFilters = useCallback(() => {
     setFilterCity(null)
     setFilterArea(null)
     setFilterCategory('')
+    setFilterHours(null)
     setAppliedFilters(EMPTY_FILTERS)
   }, [])
 
@@ -229,13 +246,18 @@ export function HomePage() {
         >
           <div className="feed-header">
             <div>
+              <span className="eyebrow">Live community intelligence</span>
               <h1 id="feed-heading" className="feed-title">
-                Community Feed
+                What’s happening nearby.
               </h1>
               <p className="feed-subtitle">
-                Latest reports from residents, newest first.
+                A calm, reliable pulse on the issues your neighbours are seeing.
               </p>
             </div>
+          </div>
+
+          <div className="feed-toolbar" aria-label="Feed controls">
+            <span className="feed-toolbar-label">Community reports</span>
             <div className="feed-actions">
               <button
                 type="button"
@@ -276,12 +298,20 @@ export function HomePage() {
             selectedCity={filterCity}
             selectedArea={filterArea}
             category={filterCategory}
+            hours={filterHours}
             hasActiveFilters={hasActiveFilters}
             onCityChange={handleFilterCityChange}
             onAreaChange={setFilterArea}
             onCategoryChange={setFilterCategory}
+            onHoursChange={setFilterHours}
             onApply={handleApplyFilters}
             onReset={handleResetFilters}
+          />
+
+          <AIReportPanel
+            selectedCity={filterCity}
+            selectedArea={filterArea}
+            isOnline={isOnline}
           />
 
           <PostFeed

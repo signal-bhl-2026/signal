@@ -43,6 +43,7 @@ export async function fetchPosts(
   if (filters.area_id != null) params.set('area_id', String(filters.area_id))
   const category = filters.category?.trim()
   if (category) params.set('category', category)
+  if (filters.hours != null) params.set('hours', String(filters.hours))
 
   const query = params.toString()
   const url = `${getApiBaseUrl()}/api/posts/${query ? `?${query}` : ''}`

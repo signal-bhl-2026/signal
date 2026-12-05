@@ -9,6 +9,8 @@ export interface SyncSummary {
   error: string | null
 }
 
+export const MAX_SYNC_BATCH_SIZE = 100
+
 let inFlightSync: Promise<SyncSummary> | null = null
 
 function generateUuid(): string {
@@ -67,6 +69,13 @@ function matchesFilters(post: Post, filters: Partial<PostFilters>): boolean {
   if (filters.category && post.category !== filters.category) {
     return false
   }
+  if (filters.hours != null) {
+    const cutoffMs = Date.now() - filters.hours * 60 * 60 * 1000
+    const postMs = new Date(post.created_at).getTime()
+    if (!Number.isNaN(postMs) && postMs < cutoffMs) {
+      return false
+    }
+  }
   return true
 }
 
@@ -122,51 +131,60 @@ async function runSync(): Promise<SyncSummary> {
     }
   }
 
-  try {
-    const result = await syncPostsBatch(
-      pendingPosts.map((post) => ({
-        id: post.id,
-        city_id: post.city_id,
-        area_id: post.area_id,
-        category: post.category,
-        description: post.description,
-        created_at: post.created_at,
-      })),
-    )
+  let totalSynced = 0
+  let totalFailed = 0
+  let firstError: string | null = null
 
-    if (result.syncedIds.length > 0) {
-      await signalDb.transaction('rw', signalDb.posts, async () => {
-        for (const id of result.syncedIds) {
-          await signalDb.posts.update(id, { sync_status: 'synced' })
-        }
-      })
+  for (let i = 0; i < pendingPosts.length; i += MAX_SYNC_BATCH_SIZE) {
+    const batch = pendingPosts.slice(i, i + MAX_SYNC_BATCH_SIZE)
+
+    try {
+      const result = await syncPostsBatch(
+        batch.map((post) => ({
+          id: post.id,
+          city_id: post.city_id,
+          area_id: post.area_id,
+          category: post.category,
+          description: post.description,
+          created_at: post.created_at,
+        })),
+      )
+
+      if (result.syncedIds.length > 0) {
+        await signalDb.transaction('rw', signalDb.posts, async () => {
+          for (const id of result.syncedIds) {
+            await signalDb.posts.update(id, { sync_status: 'synced' })
+          }
+        })
+      }
+
+      const syncedSet = new Set(result.syncedIds)
+      const batchFailed = batch.filter((p) => !syncedSet.has(p.id))
+
+      totalSynced += result.syncedIds.length
+      totalFailed += batchFailed.length
+
+      if (batchFailed.length > 0 && !firstError) {
+        firstError =
+          result.failed[0]?.error ||
+          `${batchFailed.length} report(s) could not be synced and will be retried.`
+      }
+    } catch (error) {
+      totalFailed += batch.length
+      if (!firstError) {
+        firstError =
+          error instanceof Error
+            ? error.message
+            : 'Synchronization failed. Pending reports remain safely stored locally.'
+      }
     }
+  }
 
-    const syncedSet = new Set(result.syncedIds)
-    const remainingFailed = pendingPosts.filter((p) => !syncedSet.has(p.id))
-
-    const failedError =
-      remainingFailed.length > 0
-        ? result.failed[0]?.error ||
-          `${remainingFailed.length} report(s) could not be synced and will be retried.`
-        : null
-
-    return {
-      attempted: pendingPosts.length,
-      syncedCount: result.syncedIds.length,
-      failedCount: remainingFailed.length,
-      error: failedError,
-    }
-  } catch (error) {
-    return {
-      attempted: pendingPosts.length,
-      syncedCount: 0,
-      failedCount: pendingPosts.length,
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Synchronization failed. Pending reports remain safely stored locally.',
-    }
+  return {
+    attempted: pendingPosts.length,
+    syncedCount: totalSynced,
+    failedCount: totalFailed,
+    error: firstError,
   }
 }
 
