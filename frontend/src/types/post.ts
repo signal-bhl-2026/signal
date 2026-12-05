@@ -1,0 +1,57 @@
+export type PostCategory =
+  | 'heating'
+  | 'electricity'
+  | 'water'
+  | 'transport'
+  | 'weather'
+  | 'safety'
+  | 'other'
+
+export interface CategoryOption {
+  value: PostCategory
+  label: string
+}
+
+export const CATEGORY_OPTIONS: CategoryOption[] = [
+  { value: 'heating', label: 'Heating' },
+  { value: 'electricity', label: 'Electricity' },
+  { value: 'water', label: 'Water' },
+  { value: 'transport', label: 'Transport' },
+  { value: 'weather', label: 'Weather' },
+  { value: 'safety', label: 'Safety' },
+  { value: 'other', label: 'Other' },
+]
+
+export const CATEGORY_LABELS: Record<PostCategory, string> = {
+  heating: 'Heating',
+  electricity: 'Electricity',
+  water: 'Water',
+  transport: 'Transport',
+  weather: 'Weather',
+  safety: 'Safety',
+  other: 'Other',
+}
+
+export interface Post {
+  id: string
+  city: string
+  district: string
+  category: PostCategory
+  description: string
+  created_at: string
+}
+
+export interface CreatePostPayload {
+  city: string
+  district: string
+  category: PostCategory
+  description: string
+}
+
+export interface PostFilters {
+  city: string
+  district: string
+  category: PostCategory | ''
+}
+
+export const MAX_DESCRIPTION_LENGTH = 300
